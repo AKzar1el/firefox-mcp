@@ -1,17 +1,30 @@
 import { describe, expect, it, vi } from 'vitest';
-import { DownloadEvents, NetworkEvents } from '@/firefox/events/index.js';
+import { BiDiFacade } from '@/firefox/bidi.js';
 import type { FirefoxClient } from '@/firefox/index.js';
+import { BiDiTimeoutError } from '@/utils/errors.js';
 import { closeFirefox, createTestFirefox } from '../../helpers/firefox.js';
 
 describe('Firefox startup', () => {
   it.each([
-    ['network', NetworkEvents.prototype],
-    ['download', DownloadEvents.prototype],
+    ['console', 'log.entryAdded'],
+    ['network', 'network.beforeRequestSent'],
+    ['debugging', 'moz:debugging.paused'],
+    ['dialog', 'browsingContext.userPromptOpened'],
+    ['download', 'browsingContext.downloadWillBegin'],
   ] as const)(
     'rejects startup if the %s event subscription times out',
-    async (_name, events) => {
-      const error = new Error('BiDi command timeout: session.subscribe');
-      const subscribe = vi.spyOn(events, 'subscribe').mockRejectedValueOnce(error);
+    async (_name, event) => {
+      const error = new BiDiTimeoutError('session.subscribe');
+      const originalSubscribe = BiDiFacade.prototype.subscribe;
+      const subscribe = vi.spyOn(BiDiFacade.prototype, 'subscribe').mockImplementation(function (
+        this: BiDiFacade,
+        events
+      ) {
+        if (typeof events === 'string' ? events === event : events.includes(event)) {
+          return Promise.reject(error);
+        }
+        return originalSubscribe.call(this, events);
+      });
       let firefox: FirefoxClient | undefined;
       try {
         await expect(
